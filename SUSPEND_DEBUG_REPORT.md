@@ -71,11 +71,7 @@ Triggering deep sleep manually (`echo mem > /sys/power/state`) consistently fail
 
 ### Prerequisites
 1. **Unplug any USB cable** from the phone (`cat /sys/class/power_supply/usb/online` must read `0`).
-2. **Connect over Wi-Fi SSH** (`droidian@SM-G780G`).
-3. **Verify your active Wi-Fi NetworkManager connection UUID** (replace `175872cc-6efc-4390-a9e7-960bcedad17e` in Script 2 if yours differs):
-   ```bash
-   nmcli -t -f NAME,UUID,DEVICE connection show --active
-   ```
+2. **Connect over Wi-Fi SSH** (`droidian@SM-G780G`, with `wlan0` managed by NetworkManager).
 
 ---
 
@@ -105,31 +101,30 @@ sudo bash -c '
 ---
 
 ### Script 2: Create `~/stest.sh` and Launch the Detached Deep-Sleep Test
-Saves the test script persistently at `/home/droidian/stest.sh` (`~/stest.sh`) so it survives reboots, runs preflight checks (ensuring `a600000.ssusb` is `suspended` and RCU/ftrace/RTC paths exist before touching Wi-Fi), launches the test detached from your SSH session, and logs out cleanly.
+Saves the test script persistently at `/home/droidian/stest.sh` (`~/stest.sh`) so it survives reboots, auto-detects the active `wlan0` NetworkManager connection UUID so Wi-Fi reconnects reliably on wakeup, runs preflight checks before touching Wi-Fi, launches detached from SSH, and logs out cleanly.
 
 > **Action required on launch:** Once you see **`LAUNCHING OK`**, press the phone's physical **Power button once within 15 seconds** (to turn the display off if awake), then wait **~75 seconds** for the 45-second RTC alarm to wake the phone and reconnect Wi-Fi.
 
 ```bash
-WIFI_UUID="175872cc-6efc-4390-a9e7-960bcedad17e"
-
-cat << EOF > /home/droidian/stest.sh
-P=\$\$
+cat << 'EOF' > /home/droidian/stest.sh
+P=$$
 T=/sys/kernel/debug/tracing
-echo "suspend_pid=\$P rcu_before=\$(cat /sys/kernel/rcu_normal)/\$(cat /sys/kernel/rcu_expedited)"
+WIFI_UUID=$(nmcli -t -f UUID,DEVICE connection show --active | awk -F: '$2=="wlan0"{print $1; exit}')
+echo "suspend_pid=$P rcu_before=$(cat /sys/kernel/rcu_normal)/$(cat /sys/kernel/rcu_expedited)"
 echo 0 > /sys/kernel/rcu_normal
 echo 1 > /sys/kernel/rcu_expedited
-echo 0 > \$T/tracing_on
-echo nop > \$T/current_tracer
-echo > \$T/trace
-echo 4096 > \$T/buffer_size_kb
-echo 0 > \$T/events/enable
-echo "prev_pid == \$P || next_pid == \$P" > \$T/events/sched/sched_switch/filter
-echo "pid == \$P" > \$T/events/sched/sched_waking/filter
-echo 1 > \$T/options/stacktrace
-echo 1 > \$T/events/power/suspend_resume/enable
-echo 1 > \$T/events/power/wakeup_source_activate/enable
-echo 1 > \$T/events/sched/sched_switch/enable
-echo 1 > \$T/events/sched/sched_waking/enable
+echo 0 > $T/tracing_on
+echo nop > $T/current_tracer
+echo > $T/trace
+echo 4096 > $T/buffer_size_kb
+echo 0 > $T/events/enable
+echo "prev_pid == $P || next_pid == $P" > $T/events/sched/sched_switch/filter
+echo "pid == $P" > $T/events/sched/sched_waking/filter
+echo 1 > $T/options/stacktrace
+echo 1 > $T/events/power/suspend_resume/enable
+echo 1 > $T/events/power/wakeup_source_activate/enable
+echo 1 > $T/events/sched/sched_switch/enable
+echo 1 > $T/events/sched/sched_waking/enable
 echo disabled > /sys/bus/platform/devices/a600000.ssusb/power/wakeup
 echo 0 > /sys/class/rtc/rtc0/wakealarm
 echo +45 > /sys/class/rtc/rtc0/wakealarm
@@ -138,21 +133,21 @@ nmcli radio wifi off
 sleep 5
 cat /sys/kernel/debug/wakeup_sources > /home/droidian/ws_pre.txt
 date +%T > /home/droidian/s_start
-echo 1 > \$T/tracing_on
+echo 1 > $T/tracing_on
 echo mem > /sys/power/state
-echo rc=\$? > /home/droidian/s_rc
-echo 0 > \$T/tracing_on
+echo rc=$? > /home/droidian/s_rc
+echo 0 > $T/tracing_on
 date +%T > /home/droidian/s_end
-cat \$T/trace > /home/droidian/trace.txt
-echo 0 > \$T/options/stacktrace
-echo 0 > \$T/events/enable
-echo 0 > \$T/events/sched/sched_switch/filter
-echo 0 > \$T/events/sched/sched_waking/filter
-echo 1408 > \$T/buffer_size_kb
+cat $T/trace > /home/droidian/trace.txt
+echo 0 > $T/options/stacktrace
+echo 0 > $T/events/enable
+echo 0 > $T/events/sched/sched_switch/filter
+echo 0 > $T/events/sched/sched_waking/filter
+echo 1408 > $T/buffer_size_kb
 cat /sys/kernel/debug/wakeup_sources > /home/droidian/ws_post.txt
 nmcli radio wifi on
 sleep 8
-nmcli connection up ${WIFI_UUID} >/dev/null 2>&1 || true
+[ -n "$WIFI_UUID" ] && nmcli connection up "$WIFI_UUID" >/dev/null 2>&1 || true
 echo enabled > /sys/bus/platform/devices/a600000.ssusb/power/wakeup
 EOF
 chmod +x /home/droidian/stest.sh
