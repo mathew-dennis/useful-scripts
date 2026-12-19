@@ -52,6 +52,20 @@ EOF
     chmod +x "$PREFIX/bin/cutie-env"
 }
 
+ensure_base_tools() {
+    local missing=()
+    command -v cmake >/dev/null || missing+=(cmake)
+    command -v g++ >/dev/null || missing+=(build-essential)
+    command -v dpkg-checkbuilddeps >/dev/null || missing+=(dpkg-dev)
+    command -v pkg-config >/dev/null || missing+=(pkg-config)
+    command -v git >/dev/null || missing+=(git)
+
+    if [ "${#missing[@]}" -gt 0 ]; then
+        echo "Installing missing base tools: ${missing[*]}..."
+        sudo apt-get update && sudo apt-get install -y "${missing[@]}" || exit 1
+    fi
+}
+
 repo_org() {
     case $1 in
         layer-shell-qt) echo KDE ;;
@@ -230,6 +244,8 @@ case $input in
         set -- "$input"
         ;;
 esac
+
+ensure_base_tools
 
 for p; do
     build_project "$p" || exit 1
