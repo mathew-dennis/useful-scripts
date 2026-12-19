@@ -30,6 +30,15 @@ SKIP_LAUNCHER_PATTERNS=(
     layer-shell-qt atmospheres
 )
 
+# Base build tools, Qt6/Wayland dev packages, and QML runtime dependencies
+BASE_PACKAGES=(
+    build-essential cmake dpkg-dev pkg-config git
+    qt6-base-dev qt6-base-private-dev qt6-declarative-dev
+    qt6-wayland-dev qt6-wayland-dev-tools libwayland-dev
+    qt6-tools-dev qt6-tools-dev-tools
+    qml6-module-qt5compat-graphicaleffects
+)
+
 # --- Setup & Helpers ---
 
 setup_prefix() {
@@ -53,15 +62,18 @@ EOF
 }
 
 ensure_base_tools() {
-    local missing=()
-    command -v cmake >/dev/null || missing+=(cmake)
-    command -v g++ >/dev/null || missing+=(build-essential)
-    command -v dpkg-checkbuilddeps >/dev/null || missing+=(dpkg-dev)
-    command -v pkg-config >/dev/null || missing+=(pkg-config)
-    command -v git >/dev/null || missing+=(git)
+    local pkg missing=()
+    local pkgs=("${BASE_PACKAGES[@]}")
+
+    # Include qt6-wayland-private-dev only if available in this Ubuntu release
+    apt-cache show qt6-wayland-private-dev >/dev/null 2>&1 && pkgs+=(qt6-wayland-private-dev)
+
+    for pkg in "${pkgs[@]}"; do
+        dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
+    done
 
     if [ "${#missing[@]}" -gt 0 ]; then
-        echo "Installing missing base tools: ${missing[*]}..."
+        echo "Installing missing base/Qt6 packages: ${missing[*]}..."
         sudo apt-get update && sudo apt-get install -y "${missing[@]}" || exit 1
     fi
 }
@@ -112,14 +124,15 @@ sync_launcher_entries() {
     local src_icons="$PREFIX/share/icons"
     local app_count=0 icon_count=0
 
-    # 1. Sync user-facing .desktop files with cutie-env wrapper
+    # 1. Sync user-facing .desktop files, fixing hardcoded /usr/bin/ paths and wrapping Exec=
     if [ -d "$src_apps" ]; then
         mkdir -p "$USER_APPS_DIR"
         shopt -s nullglob
         for f in "$src_apps"/*.desktop; do
             is_skipped_desktop_file "$f" && continue
             local dest="$USER_APPS_DIR/$(basename "$f")"
-            sed "s|^Exec=|Exec=$PREFIX/bin/cutie-env |" "$f" > "$dest"
+            sed -e "s|/usr/bin/|$PREFIX/bin/|g" \
+                -e "s|^Exec=|Exec=$PREFIX/bin/cutie-env |" "$f" > "$dest"
             chmod +x "$dest"
             ((++app_count))
         done
